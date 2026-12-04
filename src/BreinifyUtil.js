@@ -2903,7 +2903,7 @@
                  * Ignore missing, malformed, or stale information from another
                  * Breinify session.
                  */
-                if (!$.isPlainObject(storedReferrerData) || storedReferrerData.sessionId !== sessionId) {
+                if (storedReferrerData === null || !$.isPlainObject(storedReferrerData) || storedReferrerData.sessionId !== sessionId) {
                     storedReferrerData = null;
                 }
 
