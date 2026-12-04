@@ -53,11 +53,6 @@
         group: 4,
         optional: false
     });
-    attributes.add('MD5EMAIL', {
-        name: 'md5Email',
-        group: 5,
-        optional: false
-    });
     attributes.add('SESSIONID', {
         name: 'sessionId',
         group: 6,
@@ -81,11 +76,6 @@
     attributes.add('USERIDS', {
         name: 'userIds',
         group: 10,
-        optional: false
-    });
-    attributes.add('TWITTERID', {
-        name: 'twitterId',
-        group: 11,
         optional: false
     });
     attributes.add('additional', {
@@ -328,22 +318,12 @@
 
         set: function (attribute, value) {
 
-            if (!attributes.is(attribute)) {
+            // ignore retired identity fields from older integrations
+            if (attribute === 'md5Email' || attribute === 'twitterId') {
+                this.reset(attribute);
+                return;
+            } else if (!attributes.is(attribute)) {
                 throw new Error('The attribute "' + attribute + '" is not supported by a user.');
-            } else if (attribute === BreinifyUser.ATTRIBUTES.EMAIL) {
-                this.reset(BreinifyUser.ATTRIBUTES.MD5EMAIL);
-
-                if (!BreinifyUtil.isEmpty(value)) {
-                    //noinspection JSUnresolvedFunction
-                    this.set(BreinifyUser.ATTRIBUTES.MD5EMAIL, BreinifyUtil.md5(value));
-                }
-            } else if (attribute === BreinifyUser.ATTRIBUTES.MD5EMAIL) {
-                const email = this.get(BreinifyUser.ATTRIBUTES.EMAIL);
-
-                // if we have an email, we do not change the MD5
-                if (email !== null) {
-                    return;
-                }
             }
 
             // make sure we have a user instance

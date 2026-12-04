@@ -91,9 +91,44 @@ describe('BreinifyUser', function () {
         //noinspection JSUnresolvedFunction,JSUnresolvedVariable
         expect(Breinify.BreinifyUser.ATTRIBUTES.LASTNAME).toBe('lastName');
         //noinspection JSUnresolvedFunction,JSUnresolvedVariable
-        expect(Breinify.BreinifyUser.ATTRIBUTES.hasOwnProperty('MD5EMAIL')).toBe(true);
+        expect(Breinify.BreinifyUser.ATTRIBUTES.hasOwnProperty('MD5EMAIL')).toBe(false);
+        expect(Breinify.BreinifyUser.ATTRIBUTES.hasOwnProperty('TWITTERID')).toBe(false);
         //noinspection JSUnresolvedFunction,JSUnresolvedVariable
         expect(Breinify.BreinifyUser.ATTRIBUTES.hasOwnProperty('UNKNOWN')).toBe(false);
+    });
+
+    it('keeps email updates without generating an MD5 identifier', function () {
+        spyOn(Breinify.UTL, 'md5').and.callThrough();
+        const user = new Breinify.BreinifyUser({email: 'first@example.com'});
+        user.set('email', 'second@example.com');
+        expect(user.get('email')).toBe('second@example.com');
+        expect(user.all().hasOwnProperty('md5Email')).toBe(false);
+        expect(Breinify.UTL.md5).not.toHaveBeenCalled();
+        user.set('email', null);
+        expect(user.get('email')).toBeNull();
+        expect(user.all().hasOwnProperty('md5Email')).toBe(false);
+    });
+
+    it('drops retired fields from legacy input and direct setters', function () {
+        const user = new Breinify.BreinifyUser({
+            md5Email: 'legacy-hash', twitterId: 'legacy-twitter', email: 'user@example.com', userId: '123'
+        });
+        user.set('md5Email', 'replacement-hash');
+        user.set('twitterId', 'replacement-twitter');
+        expect(user.all().hasOwnProperty('md5Email')).toBe(false);
+        expect(user.all().hasOwnProperty('twitterId')).toBe(false);
+        expect(user.get('email')).toBe('user@example.com');
+        expect(user.get('userId')).toBe('123');
+    });
+
+    it('drops retired fields when cloning a legacy user', function () {
+        const oldUser = new Breinify.BreinifyUser({email: 'user@example.com'});
+        oldUser.all().md5Email = 'legacy-hash';
+        oldUser.all().twitterId = 'legacy-twitter';
+        const user = new Breinify.BreinifyUser(oldUser);
+        expect(user.all().hasOwnProperty('md5Email')).toBe(false);
+        expect(user.all().hasOwnProperty('twitterId')).toBe(false);
+        expect(user.get('email')).toBe('user@example.com');
     });
 
     //noinspection JSUnresolvedFunction

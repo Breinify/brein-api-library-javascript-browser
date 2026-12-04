@@ -3272,10 +3272,8 @@
         },
 
         /**
-         * Helper method to create an MD5-hash. Internally the Breinify system uses
-         * other hashes. We even do not store this information, because of the possible
-         * use of rainbow tables. Nevertheless, it is a possible way to send information
-         * to us.
+         * Creates an MD5 hash for general-purpose uses such as activity deduplication.
+         * MD5 email is no longer a supported user identifier.
          *
          * @param value the value to be hashed
          * @returns {string|null} the hashed value, or null if the value was null
