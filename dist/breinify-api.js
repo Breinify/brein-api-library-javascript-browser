@@ -16033,7 +16033,7 @@ dependencyScope.jQuery = $;
                  * Ignore missing, malformed, or stale information from another
                  * Breinify session.
                  */
-                if (!$.isPlainObject(storedReferrerData) || storedReferrerData.sessionId !== sessionId) {
+                if (storedReferrerData === null || !$.isPlainObject(storedReferrerData) || storedReferrerData.sessionId !== sessionId) {
                     storedReferrerData = null;
                 }
 
@@ -16402,10 +16402,8 @@ dependencyScope.jQuery = $;
         },
 
         /**
-         * Helper method to create an MD5-hash. Internally the Breinify system uses
-         * other hashes. We even do not store this information, because of the possible
-         * use of rainbow tables. Nevertheless, it is a possible way to send information
-         * to us.
+         * Creates an MD5 hash for general-purpose uses such as activity deduplication.
+         * MD5 email is no longer a supported user identifier.
          *
          * @param value the value to be hashed
          * @returns {string|null} the hashed value, or null if the value was null
@@ -17888,11 +17886,6 @@ dependencyScope.jQuery = $;
         group: 4,
         optional: false
     });
-    attributes.add('MD5EMAIL', {
-        name: 'md5Email',
-        group: 5,
-        optional: false
-    });
     attributes.add('SESSIONID', {
         name: 'sessionId',
         group: 6,
@@ -17916,11 +17909,6 @@ dependencyScope.jQuery = $;
     attributes.add('USERIDS', {
         name: 'userIds',
         group: 10,
-        optional: false
-    });
-    attributes.add('TWITTERID', {
-        name: 'twitterId',
-        group: 11,
         optional: false
     });
     attributes.add('additional', {
@@ -18163,22 +18151,12 @@ dependencyScope.jQuery = $;
 
         set: function (attribute, value) {
 
-            if (!attributes.is(attribute)) {
+            // ignore retired identity fields from older integrations
+            if (attribute === 'md5Email' || attribute === 'twitterId') {
+                this.reset(attribute);
+                return;
+            } else if (!attributes.is(attribute)) {
                 throw new Error('The attribute "' + attribute + '" is not supported by a user.');
-            } else if (attribute === BreinifyUser.ATTRIBUTES.EMAIL) {
-                this.reset(BreinifyUser.ATTRIBUTES.MD5EMAIL);
-
-                if (!BreinifyUtil.isEmpty(value)) {
-                    //noinspection JSUnresolvedFunction
-                    this.set(BreinifyUser.ATTRIBUTES.MD5EMAIL, BreinifyUtil.md5(value));
-                }
-            } else if (attribute === BreinifyUser.ATTRIBUTES.MD5EMAIL) {
-                const email = this.get(BreinifyUser.ATTRIBUTES.EMAIL);
-
-                // if we have an email, we do not change the MD5
-                if (email !== null) {
-                    return;
-                }
             }
 
             // make sure we have a user instance
