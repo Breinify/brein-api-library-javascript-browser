@@ -78,6 +78,24 @@ describe('UiModifyContent shared JavaScript lifecycle', function () {
         expect(outcome().status).toBe(200);
     });
 
+    it('snapshots the full activity assignment for JavaScript child renderers without exposing runtime state', function () {
+        let context;
+        configure(function (ctx) { context = ctx; }, {defer: true});
+        runtime.decision.splitTestData = {
+            testName: 'Content test', selectedInstance: 'instance-1', groupDecision: 'B', isControlGroup: false
+        };
+        evaluate();
+        expect(context.activityContext.tags).toEqual({
+            splitTest: 'Content test (instance-1)', group: 'B', groupType: 'test'
+        });
+        runtime.decision.splitTestData.selectedInstance = 'instance-2';
+        expect(context.activityContext.tags.splitTest).toBe('Content test (instance-1)');
+        expect(Object.isFrozen(context.activityContext.tags)).toBeTrue();
+        expect(function () { context.activityContext.tags.group = 'Modified by script'; }).toThrowError(TypeError);
+        expect(runtime.decision.splitTestData.groupDecision).toBe('B');
+        expect(outcome().group).toBe('B');
+    });
+
     it('awaits advanced JavaScript on applyCss and reports the existing action once', async function () {
         let resolve;
         const fn = jasmine.createSpy('async css hook').and.callFake(function () {

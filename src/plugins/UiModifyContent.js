@@ -3795,6 +3795,8 @@
                 module: runtime.module,
                 webExId: runtime.webExId,
                 webExVersionId: runtime.webExVersionId,
+                // retain the full assignment, including its instance, for child impressions and later clicks
+                activityContext: this.createActivityContext(runtime),
                 iteration: runtime.iteration,
                 element: runtime.iterationElement || null,
                 placeholders: action._placeholderContext || this.createPlaceholderContext(runtime)
