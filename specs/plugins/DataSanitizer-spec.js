@@ -161,6 +161,30 @@ describe('Customer data sanitization', function () {
         expect(window.sessionStorage.getItem('x-breinify-rfr')).toBeNull();
     });
 
+    it('uses current consent when the public user sanitizer is called without a decision', function () {
+        customization.sanitizeUser = function (value) {
+            delete value.email;
+            return value;
+        };
+        expect(Breinify.UTL.user.sanitize({email: 'private@example.com', sessionId: 'keep'})).toEqual({
+            sessionId: 'keep', additional: {identifiers: {}}
+        });
+    });
+
+    it('cleans available history stores even when another store is blocked', function () {
+        window.sessionStorage.setItem('x-breinify-rfr', 'raw-private-data');
+        customization.sanitizeReferrerHistory = function () { return null; };
+        const remove = Breinify.UTL.storage.removeItem;
+        spyOn(Breinify.UTL.storage, 'removeItem').and.callFake(function (type, name) {
+            if (type === 'local') {
+                throw new Error('blocked storage');
+            }
+            return remove.call(Breinify.UTL.storage, type, name);
+        });
+        expect(Breinify.UTL.user.getReferrerData('session')).toBeNull();
+        expect(window.sessionStorage.getItem('x-breinify-rfr')).toBeNull();
+    });
+
     it('sanitizes explicit activity URLs and the user before delayed storage', function () {
         customization.sanitizeUser = function (value) {
             if (value.additional) {

@@ -2940,9 +2940,17 @@
                     this.referrerDataResolved = false;
                     this.referrerUrl = null;
                     ['local', 'session', 'memory'].forEach(function (type) {
-                        BreinifyUtil.storage.removeItem(type, referrerKey);
+                        try {
+                            BreinifyUtil.storage.removeItem(type, referrerKey);
+                        } catch (error) {
+                            // an unavailable store must not prevent cleanup of the other stores
+                        }
                     });
-                    BreinifyUtil.cookie.reset(referrerKey);
+                    try {
+                        BreinifyUtil.cookie.reset(referrerKey);
+                    } catch (error) {
+                        // blocked cookies must not restore rejected history
+                    }
                     return null;
                 }
                 const currentUrl = currentHistory.lastUrl;
