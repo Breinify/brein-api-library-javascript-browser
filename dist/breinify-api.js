@@ -14989,6 +14989,49 @@ dependencyScope.jQuery = $;
             }
         },
 
+        dataSanitizer: {
+            /**
+             * Applies an optional customer sanitizer to a copy of the completed data object.
+             * Missing methods preserve existing behavior. Invalid results and exceptions reject the data.
+             */
+            apply: function (method, value) {
+                try {
+                    const customization = scope.Breinify.plugins._getCustomization(
+                        dependencyScope.BreinifyConfig.CONSTANTS.CUSTOMER_PLUGIN_DATA_SANITIZER);
+                    if (customization === null || typeof customization[method] === 'undefined') {
+                        return value;
+                    } else if (typeof customization[method] !== 'function' || !$.isPlainObject(value)) {
+                        return null;
+                    }
+                    const copy = $.extend(true, {}, value);
+                    const result = customization[method](copy);
+                    return $.isPlainObject(result) ? result : null;
+                } catch (error) {
+                    // never fall back to unsanitized data or log potentially sensitive exception details
+                    return null;
+                }
+            },
+
+            hasReferrerSanitizer: function () {
+                try {
+                    const customization = scope.Breinify.plugins._getCustomization(
+                        dependencyScope.BreinifyConfig.CONSTANTS.CUSTOMER_PLUGIN_DATA_SANITIZER);
+                    return customization !== null && typeof customization.sanitizeReferrerHistory !== 'undefined';
+                } catch (error) {
+                    return true;
+                }
+            },
+
+            sanitizeActivityTags: function (tags, decision) {
+                const sanitized = this.apply('sanitizeActivityTags', tags);
+                return sanitized === null ? null : BreinifyUtil.consent.filterPayload(sanitized, decision);
+            },
+
+            sanitizeReferrerHistory: function (history) {
+                return this.apply('sanitizeReferrerHistory', history);
+            }
+        },
+
         loc: {
 
             createGetParameter: function (value) {
@@ -15711,6 +15754,16 @@ dependencyScope.jQuery = $;
         },
 
         user: {
+            /**
+             * Sanitizes the final assembled user and reapplies the operation's consent restrictions.
+             */
+            sanitize: function (user, decision) {
+                decision = typeof decision === 'undefined'
+                    ? BreinifyUtil.consent.getDecision('activities') : decision;
+                const sanitized = BreinifyUtil.dataSanitizer.apply('sanitizeUser', user);
+                return sanitized === null ? null : BreinifyUtil.consent.filterUser(sanitized, decision);
+            },
+
             browserId: null,
             sessionId: null,
             splitTestData: null,
@@ -15998,113 +16051,80 @@ dependencyScope.jQuery = $;
              * @returns {Object|null}
              */
             getReferrerData: function (sessionId) {
-                if (!_private.consent.storageAllowed('x-breinify-rfr', 'read')) {
+                if (!_private.consent.storageAllowed('x-breinify-rfr', 'read') ||
+                    scope.Breinify.config()['handleReferrer'] !== true) {
                     return null;
-                }
-                if (scope.Breinify.config()['handleReferrer'] !== true) {
-                    return null;
-                }
-
-                const currentUrl = window.location.href;
-
-                /*
-                 * Return the already resolved information when the session and page
-                 * have not changed.
-                 */
-                if (this.referrerDataResolved === true && this.referrerSessionId === sessionId && this.referrerUrl === currentUrl) {
-                    return this.referrerData;
                 }
 
                 const referrerKey = BreinifyUtil.cookies.referrerKey;
-                let storedReferrerData = null;
+                const currentReferrer = BreinifyUtil.isNonEmptyString(document.referrer);
+                const currentHistory = BreinifyUtil.dataSanitizer.sanitizeReferrerHistory({
+                    sessionId: sessionId,
+                    entryUrl: window.location.href,
+                    entryReferrer: currentReferrer,
+                    lastUrl: window.location.href,
+                    distance: 0
+                });
+                if (currentHistory === null) {
+                    this.referrerData = null;
+                    this.referrerDataResolved = false;
+                    this.referrerUrl = null;
+                    ['local', 'session', 'memory'].forEach(function (type) {
+                        BreinifyUtil.storage.removeItem(type, referrerKey);
+                    });
+                    BreinifyUtil.cookie.reset(referrerKey);
+                    return null;
+                }
+                const currentUrl = currentHistory.lastUrl;
+                if (!BreinifyUtil.dataSanitizer.hasReferrerSanitizer() && this.referrerDataResolved === true &&
+                    this.referrerSessionId === sessionId && this.referrerUrl === currentUrl) {
+                    return this.referrerData;
+                }
 
+                let storedReferrerData = null;
+                let storedValue = null;
                 if (_private.storage.getIdentifierStorage().check(referrerKey, true)) {
-                    const storedValue = BreinifyUtil.isNonEmptyString(_private.storage.getIdentifierStorage().get(referrerKey, true));
+                    storedValue = BreinifyUtil.isNonEmptyString(_private.storage.getIdentifierStorage().get(referrerKey, true));
                     if (storedValue !== null) {
                         try {
-                            storedReferrerData = JSON.parse(storedValue);
-                        } catch (e) {
+                            const parsed = JSON.parse(storedValue);
+                            storedReferrerData = BreinifyUtil.dataSanitizer.sanitizeReferrerHistory(parsed);
+                        } catch (error) {
                             storedReferrerData = null;
                         }
                     }
                 }
 
                 /*
-                 * Ignore missing, malformed, or stale information from another
-                 * Breinify session.
+                 * Sanitize saved history before reusing it, including records written before this
+                 * customization was registered. Compare sanitized URLs to avoid counting a stripped
+                 * tracking parameter as a new page on every request.
                  */
-                if (storedReferrerData === null || !$.isPlainObject(storedReferrerData) || storedReferrerData.sessionId !== sessionId) {
-                    storedReferrerData = null;
-                }
-
-                const currentReferrer = BreinifyUtil.isNonEmptyString(document.referrer);
-                let referrerDataChanged = false;
-
-                /*
-                 * Create the initial referrer information when nothing valid exists for
-                 * the current session (storedReferrerData === null).
-                 *
-                 * Validate that the data (further if statements) is valid and not malformed,
-                 * otherwise reset to initial data as well.
-                 */
-                if (
-                    // no valid data was found for the current session
-                    storedReferrerData === null ||
-                    // The entry referrer may be null for a direct visit.
-                    // When present, however, it must be a non-empty string.
-                    (storedReferrerData.entryReferrer !== null && BreinifyUtil.isNonEmptyString(storedReferrerData.entryReferrer) === null) ||
-                    // any original session-entry URL must be available as a non-empty string
+                if (!$.isPlainObject(storedReferrerData) || storedReferrerData.sessionId !== sessionId ||
                     BreinifyUtil.isNonEmptyString(storedReferrerData.entryUrl) === null ||
-                    // any distance must be stored as a whole number
-                    !Number.isInteger(storedReferrerData.distance) ||
-                    // a navigation distance cannot be negative
-                    storedReferrerData.distance < 0 ||
-                    // The last processed URL must be a non-empty string.
-                    // Without it, the existing distance cannot be updated
-                    // reliably and the state must be reset.
-                    BreinifyUtil.isNonEmptyString(storedReferrerData.lastUrl) === null
-                ) {
-                    storedReferrerData = {
-                        sessionId: sessionId,
-                        entryUrl: currentUrl,
-                        entryReferrer: currentReferrer,
-                        lastUrl: currentUrl,
-                        distance: 0
-                    };
-
-                    referrerDataChanged = true;
-                }
-                /*
-                 * Increase the distance once when the page URL changes.
-                 */
-                else if (storedReferrerData.lastUrl !== currentUrl) {
+                    BreinifyUtil.isNonEmptyString(storedReferrerData.lastUrl) === null ||
+                    (storedReferrerData.entryReferrer !== null &&
+                        BreinifyUtil.isNonEmptyString(storedReferrerData.entryReferrer) === null) ||
+                    !Number.isInteger(storedReferrerData.distance) || storedReferrerData.distance < 0) {
+                    storedReferrerData = currentHistory;
+                } else if (storedReferrerData.lastUrl !== currentUrl) {
                     storedReferrerData.lastUrl = currentUrl;
                     storedReferrerData.distance++;
-
-                    referrerDataChanged = true;
                 }
 
-                /*
-                 * Only update the session storage when the information changed.
-                 */
-                if (referrerDataChanged === true) {
-                    _private.storage.getIdentifierStorage().set(referrerKey, JSON.stringify(storedReferrerData), null, true, BreinifyUtil.cookie.domain());
+                const sanitizedJson = JSON.stringify(storedReferrerData);
+                if (storedValue !== sanitizedJson) {
+                    const domain = BreinifyUtil.cookie.domain();
+                    _private.storage.getIdentifierStorage().set(referrerKey, sanitizedJson, null, true, domain);
                 }
-
-                /*
-                 * The session ID and last URL are internal tracking values and are not
-                 * included in the information attached to the user.
-                 */
                 this.referrerData = {
                     entryUrl: storedReferrerData.entryUrl,
                     entryReferrer: storedReferrerData.entryReferrer,
                     distance: storedReferrerData.distance
                 };
-
                 this.referrerDataResolved = true;
                 this.referrerSessionId = sessionId;
                 this.referrerUrl = currentUrl;
-
                 return this.referrerData;
             },
 
@@ -17789,6 +17809,7 @@ dependencyScope.jQuery = $;
     BreinifyConfig.CONSTANTS = {
         CUSTOMER_PLUGIN: 'customization',
         CUSTOMER_PLUGIN_USER_LOOKUP: 'userLookUp',
+        CUSTOMER_PLUGIN_DATA_SANITIZER: 'dataSanitizer',
         CUSTOMER_PLUGIN_UTM_MAPPER: 'utmMapper',
         CUSTOMER_PLUGIN_ERROR_TAGS_MAPPER: 'errorTagsMapper',
         CUSTOMER_PLUGIN_PARAMETER_MAPPER: 'parametersMapper',
@@ -18484,6 +18505,24 @@ dependencyScope.jQuery = $;
                 let request = consent.filterPayload(data, decision);
                 if ($.isPlainObject(data.user)) {
                     request.user = consent.filterUser(data.user, decision);
+                    request.user = BreinifyUtil.user.sanitize(request.user, decision);
+                    if (request.user === null) {
+                        if ($.isFunction(error)) {
+                            error(null, 'User data sanitizer rejected the request.');
+                        }
+                        return;
+                    }
+                }
+                if ($.isPlainObject(request.activity)) {
+                    request.activity = $.extend({}, request.activity, {
+                        tags: BreinifyUtil.dataSanitizer.sanitizeActivityTags(request.activity.tags, decision)
+                    });
+                    if (request.activity.tags === null) {
+                        if ($.isFunction(error)) {
+                            error(null, 'Activity data sanitizer rejected the request.');
+                        }
+                        return;
+                    }
                 }
                 if (decision !== null && request.service) {
                     request.checksum = _privates.createServiceChecksum(request.apiKey, request.service, request.payload);
@@ -18891,10 +18930,10 @@ dependencyScope.jQuery = $;
                     if (current !== null && !current.granted) {
                         onSuccess(null);
                     } else {
-                        if (current !== null) {
-                            createdUser._user = BreinifyUtil.consent.filterUser(createdUser.all(), current);
-                        }
-                        onSuccess(createdUser);
+                        const filtered = BreinifyUtil.consent.filterUser(createdUser.all(), current);
+                        const sanitized = BreinifyUtil.user.sanitize(filtered, current);
+                        createdUser._user = sanitized;
+                        onSuccess(sanitized === null ? null : createdUser);
                     }
                 }, decision);
             });
@@ -19285,6 +19324,12 @@ dependencyScope.jQuery = $;
             category = typeof category === 'undefined' || category === null ? _config.get(ATTR_CONFIG.CATEGORY) : category;
             description = typeof description === 'undefined' || description === null ? null : description;
             tags = BreinifyUtil.ensureSimpleObject(tags);
+            const decision = BreinifyUtil.consent.getDecision('activities');
+            tags = BreinifyUtil.dataSanitizer.sanitizeActivityTags(tags, decision);
+            if (tags === null) {
+                _onReady(null);
+                return;
+            }
             sign = typeof sign === 'boolean' ? sign : (sign === null ? !BreinifyUtil.isEmpty(_config.get(ATTR_CONFIG.SECRET)) : false);
 
             // get the other values needed
@@ -19487,6 +19532,11 @@ dependencyScope.jQuery = $;
             const decision = BreinifyUtil.consent.getDecision('modifyContent');
             requestPayload.user = BreinifyUtil.consent.filterUser(
                 $.extend(true, {}, createdUserData, passedUser, payloadUser), decision);
+            requestPayload.user = BreinifyUtil.user.sanitize(requestPayload.user, decision);
+            if (requestPayload.user === null) {
+                _onReady(null, _privates.createServiceClientError('User data sanitizer rejected the service request.'));
+                return;
+            }
 
             const apiKey = _config.get(ATTR_CONFIG.API_KEY);
             _onReady({

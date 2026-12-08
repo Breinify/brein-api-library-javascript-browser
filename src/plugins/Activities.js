@@ -1333,6 +1333,10 @@
                 return null;
             }
             user = Breinify.UTL.consent.filterUser(user, decision);
+            user = Breinify.UTL.user.sanitize(user, decision);
+            if (user === null) {
+                return null;
+            }
             tags = Breinify.UTL.consent.filterPayload(tags || {}, decision);
 
             // get the activity data
@@ -1347,6 +1351,9 @@
 
             // we set the page information right now, so the scheduled information has it
             activityData.tags = this._setPageTags(activityData.tags);
+            if (activityData.tags === null) {
+                return null;
+            }
 
             // return the identifier
             return usedDelayedActivitiesStorage.store(id, activityData);
@@ -1734,7 +1741,8 @@
             tags.pageUrl = Breinify.UTL.isNonEmptyString(tags.pageUrl) === null ? window.location.href : tags.pageUrl;
             tags.title = Breinify.UTL.isNonEmptyString(tags.title) === null ? document.title : tags.title;
 
-            return tags;
+            const decision = Breinify.UTL.consent.getDecision('activities');
+            return Breinify.UTL.dataSanitizer.sanitizeActivityTags(tags, decision);
         },
 
         _send: function (type, user, tags, callback) {
@@ -1765,6 +1773,12 @@
 
             // set also the page information if it's not available yet
             tags = this._setPageTags(tags);
+            if (tags === null) {
+                if (typeof callback === 'function') {
+                    callback(new Error('Activity data sanitizer rejected the request.'));
+                }
+                return;
+            }
 
             // send the activity to Breinify
             Breinify.activity(user, type, null, null, tags, function (data, error) {

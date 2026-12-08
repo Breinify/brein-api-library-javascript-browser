@@ -273,6 +273,24 @@
                 let request = consent.filterPayload(data, decision);
                 if ($.isPlainObject(data.user)) {
                     request.user = consent.filterUser(data.user, decision);
+                    request.user = BreinifyUtil.user.sanitize(request.user, decision);
+                    if (request.user === null) {
+                        if ($.isFunction(error)) {
+                            error(null, 'User data sanitizer rejected the request.');
+                        }
+                        return;
+                    }
+                }
+                if ($.isPlainObject(request.activity)) {
+                    request.activity = $.extend({}, request.activity, {
+                        tags: BreinifyUtil.dataSanitizer.sanitizeActivityTags(request.activity.tags, decision)
+                    });
+                    if (request.activity.tags === null) {
+                        if ($.isFunction(error)) {
+                            error(null, 'Activity data sanitizer rejected the request.');
+                        }
+                        return;
+                    }
                 }
                 if (decision !== null && request.service) {
                     request.checksum = _privates.createServiceChecksum(request.apiKey, request.service, request.payload);
@@ -680,10 +698,10 @@
                     if (current !== null && !current.granted) {
                         onSuccess(null);
                     } else {
-                        if (current !== null) {
-                            createdUser._user = BreinifyUtil.consent.filterUser(createdUser.all(), current);
-                        }
-                        onSuccess(createdUser);
+                        const filtered = BreinifyUtil.consent.filterUser(createdUser.all(), current);
+                        const sanitized = BreinifyUtil.user.sanitize(filtered, current);
+                        createdUser._user = sanitized;
+                        onSuccess(sanitized === null ? null : createdUser);
                     }
                 }, decision);
             });
@@ -1074,6 +1092,12 @@
             category = typeof category === 'undefined' || category === null ? _config.get(ATTR_CONFIG.CATEGORY) : category;
             description = typeof description === 'undefined' || description === null ? null : description;
             tags = BreinifyUtil.ensureSimpleObject(tags);
+            const decision = BreinifyUtil.consent.getDecision('activities');
+            tags = BreinifyUtil.dataSanitizer.sanitizeActivityTags(tags, decision);
+            if (tags === null) {
+                _onReady(null);
+                return;
+            }
             sign = typeof sign === 'boolean' ? sign : (sign === null ? !BreinifyUtil.isEmpty(_config.get(ATTR_CONFIG.SECRET)) : false);
 
             // get the other values needed
@@ -1276,6 +1300,11 @@
             const decision = BreinifyUtil.consent.getDecision('modifyContent');
             requestPayload.user = BreinifyUtil.consent.filterUser(
                 $.extend(true, {}, createdUserData, passedUser, payloadUser), decision);
+            requestPayload.user = BreinifyUtil.user.sanitize(requestPayload.user, decision);
+            if (requestPayload.user === null) {
+                _onReady(null, _privates.createServiceClientError('User data sanitizer rejected the service request.'));
+                return;
+            }
 
             const apiKey = _config.get(ATTR_CONFIG.API_KEY);
             _onReady({
