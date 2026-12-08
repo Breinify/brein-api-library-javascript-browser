@@ -14,41 +14,66 @@
         },
 
         sdkListeners: [],
-        sdkSubscriptions: new WeakSet(),
+        sdkSubscriptions: new WeakMap(),
         sdkTimer: null,
 
         connectSdk: function () {
-            const api = scope.OneTrust;
-            if (!api || typeof api.OnConsentChanged !== 'function') {
-                return false;
-            } else if (this.sdkSubscriptions.has(api)) {
-                return true;
-            }
-
-            /*
-             * OneTrust documents no unsubscribe method. Share one callback per SDK across providers,
-             * and forward only to active observers so reconfiguration does not accumulate callbacks.
-             * https://developer.onetrust.com/onetrust/docs/javascript-api#onconsentchanged-callback
-             */
-            this.sdkSubscriptions.add(api);
+            let entry = null;
             try {
-                api.OnConsentChanged(function () {
-                    if (scope.OneTrust === api) {
-                        _private.publishSdk();
+                const api = scope.OneTrust;
+                const register = api && api.OnConsentChanged;
+                if (typeof register !== 'function') {
+                    return false;
+                }
+                const previous = this.sdkSubscriptions.get(api);
+                if (previous && previous.active && previous.register === register) {
+                    return true;
+                }
+
+                /*
+                 * OneTrust documents no unsubscribe method. Share one callback per SDK across providers,
+                 * and forward only to active observers so reconfiguration does not accumulate callbacks.
+                 * https://developer.onetrust.com/onetrust/docs/javascript-api#onconsentchanged-callback
+                 */
+                entry = {register: register, active: true};
+                this.sdkSubscriptions.set(api, entry);
+                register.call(api, function () {
+                    try {
+                        if (entry.active && scope.OneTrust === api &&
+                            _private.sdkSubscriptions.get(api) === entry) {
+                            _private.publishSdk();
+                        }
+                    } catch (error) {
+                        _private.logError('OneTrust consent callback failed.', error);
                     }
                 });
                 return true;
             } catch (error) {
-                this.sdkSubscriptions.delete(api);
-                scope.console.error('OneTrust consent subscription failed.', error);
+                // a partially registered callback must become inert before registration is retried
+                if (entry !== null) {
+                    entry.active = false;
+                }
+                this.logError('OneTrust consent subscription failed.', error);
                 return false;
+            }
+        },
+
+        logError: function (message, error) {
+            try {
+                scope.console.error(message, error);
+            } catch (ignored) {
+                // diagnostics must not interrupt independent consent notification paths
             }
         },
 
         publishSdk: function () {
             this.sdkListeners.slice().forEach(function (callback) {
                 if (_private.sdkListeners.indexOf(callback) !== -1) {
-                    callback();
+                    try {
+                        callback();
+                    } catch (error) {
+                        _private.logError('OneTrust consent observer failed.', error);
+                    }
                 }
             });
         },
@@ -98,8 +123,6 @@
 
             function stop() {
                 if (observing) {
-                    scope.removeEventListener('OneTrustGroupsUpdated', publish);
-                    scope.removeEventListener('OTConsentApplied', publish);
                     observing = false;
                     const index = _private.sdkListeners.indexOf(publish);
                     if (index !== -1) {
@@ -108,6 +131,13 @@
                     if (_private.sdkListeners.length === 0) {
                         _private.stopSdkTimer();
                     }
+                    ['OneTrustGroupsUpdated', 'OTConsentApplied'].forEach(function (event) {
+                        try {
+                            scope.removeEventListener(event, publish);
+                        } catch (error) {
+                            _private.logError('OneTrust consent event cleanup failed.', error);
+                        }
+                    });
                 }
             }
 
@@ -122,7 +152,7 @@
                 try {
                     snapshot = _private.snapshot(mappings);
                 } catch (error) {
-                    scope.console.error('OneTrust consent read failed.', error);
+                    _private.logError('OneTrust consent read failed.', error);
                     return;
                 }
                 observer.publish(snapshot);
@@ -138,10 +168,15 @@
                      * again for each event and evaluation; do not replace the customer's OptanonWrapper.
                      * https://developer.onetrust.com/onetrust/docs/javascript-events-guide
                      */
-                    scope.addEventListener('OneTrustGroupsUpdated', publish);
-                    scope.addEventListener('OTConsentApplied', publish);
                     observing = true;
                     _private.sdkListeners.push(publish);
+                    ['OneTrustGroupsUpdated', 'OTConsentApplied'].forEach(function (event) {
+                        try {
+                            scope.addEventListener(event, publish);
+                        } catch (error) {
+                            _private.logError('OneTrust consent event subscription failed.', error);
+                        }
+                    });
                 }
                 _private.observeSdk();
             }

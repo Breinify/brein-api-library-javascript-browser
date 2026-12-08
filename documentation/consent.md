@@ -388,7 +388,11 @@ the last observer unsubscribes; it does not add a delay when consent is already 
 The SDK callback is shared across provider instances and subscriptions. OneTrust documents no callback
 removal API, so the registration remains inert when there are no active observers and is reused on
 resubscription. All three notifications reread current active groups and use the same core permission
-update and storage-cleanup path; duplicate states are suppressed by the core. The adapter does not
+update and storage-cleanup path; duplicate states are suppressed by the core. SDK access and registration
+failures do not block window events, and each window event is registered independently. Failed SDK
+registrations are retried; any callback retained by a failed attempt is made inactive. If the SDK replaces
+its registration method, the next event or evaluation reconnects it and deactivates the previous callback.
+The adapter does not
 replace `OptanonWrapper` or create a OneTrust stub. See the
 [OneTrust callback API](https://developer.onetrust.com/onetrust/docs/javascript-api#onconsentchanged-callback),
 [OneTrust events guide](https://developer.onetrust.com/onetrust/docs/javascript-events-guide)

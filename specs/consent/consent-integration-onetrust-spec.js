@@ -298,4 +298,149 @@ describe('OneTrust consent integration', function () {
         expect(window.OneTrust.OnConsentChanged).toHaveBeenCalledTimes(3);
     });
 
+    ['OneTrustGroupsUpdated', 'OTConsentApplied'].forEach(function (event) {
+        it('handles ' + event + ' independently when the SDK never loads', function () {
+            consent.configure({provider: integration.create()});
+            const changes = jasmine.createSpy('changes');
+            subscriptions.push(consent.onChange(changes));
+            setState(false, false);
+            window.dispatchEvent(new Event(event));
+            expect(changes).toHaveBeenCalledOnceWith({functional: false, analytics: false, personalization: false});
+            jasmine.clock().tick(1000);
+            expect(changes).toHaveBeenCalledTimes(1);
+        });
+
+        it('keeps ' + event + ' working if the SDK method getter throws', function () {
+            spyOn(window.console, 'error');
+            window.OneTrust = {};
+            Object.defineProperty(window.OneTrust, 'OnConsentChanged', {get: function () {
+                throw new Error('SDK not initialized');
+            }});
+            consent.configure({provider: integration.create()});
+            const changes = jasmine.createSpy('changes');
+            subscriptions.push(consent.onChange(changes));
+            setState(false, false);
+            window.dispatchEvent(new Event(event));
+            expect(changes).toHaveBeenCalledOnceWith({functional: false, analytics: false, personalization: false});
+        });
+
+        it('keeps the other window event working if registration of ' + event + ' fails', function () {
+            const add = window.addEventListener;
+            spyOn(window.console, 'error');
+            spyOn(window, 'addEventListener').and.callFake(function (name, callback, options) {
+                if (name === event) {
+                    throw new Error('event registration failed');
+                }
+                add.call(window, name, callback, options);
+            });
+            consent.configure({provider: integration.create()});
+            const changes = jasmine.createSpy('changes');
+            subscriptions.push(consent.onChange(changes));
+            setState(false, false);
+            const other = event === 'OTConsentApplied' ? 'OneTrustGroupsUpdated' : 'OTConsentApplied';
+            window.dispatchEvent(new Event(other));
+            expect(changes).toHaveBeenCalledOnceWith({functional: false, analytics: false, personalization: false});
+        });
+    });
+
+    it('uses the SDK callback if both window event registrations fail', function () {
+        let changed;
+        window.OneTrust = {OnConsentChanged: function (callback) { changed = callback; }};
+        spyOn(window.console, 'error');
+        spyOn(window, 'addEventListener').and.throwError('window events unavailable');
+        consent.configure({provider: integration.create()});
+        const changes = jasmine.createSpy('changes');
+        subscriptions.push(consent.onChange(changes));
+        setState(false, false);
+        changed();
+        expect(changes).toHaveBeenCalledOnceWith({functional: false, analytics: false, personalization: false});
+    });
+
+    it('deactivates callbacks retained by a registration that throws before retrying', function () {
+        spyOn(window.console, 'error');
+        const callbacks = [];
+        window.OneTrust = {OnConsentChanged: function (callback) {
+            callbacks.push(callback);
+            if (callbacks.length === 1) {
+                throw new Error('failed after retaining callback');
+            }
+        }};
+        const result = jasmine.createSpy('result');
+        subscriptions.push(integration.create().onChange(result));
+        callbacks[0]();
+        expect(result).not.toHaveBeenCalled();
+        jasmine.clock().tick(250);
+        expect(callbacks.length).toBe(2);
+        result.calls.reset();
+        setState(false, false);
+        callbacks[0]();
+        expect(result).not.toHaveBeenCalled();
+        callbacks[1]();
+        expect(result).toHaveBeenCalledOnceWith({functional: false, analytics: false, personalization: false});
+    });
+
+    it('reconnects when the SDK replaces its registration method and ignores the previous callback', function () {
+        let oldChanged;
+        let newChanged;
+        window.OneTrust = {OnConsentChanged: function (callback) { oldChanged = callback; }};
+        const result = jasmine.createSpy('result');
+        subscriptions.push(integration.create().onChange(result));
+        window.OneTrust.OnConsentChanged = function (callback) { newChanged = callback; };
+        emit();
+        result.calls.reset();
+        setState(false, false);
+        oldChanged();
+        expect(result).not.toHaveBeenCalled();
+        newChanged();
+        expect(result).toHaveBeenCalledOnceWith({functional: false, analytics: false, personalization: false});
+    });
+
+    it('continues notifying other subscribers when a consumer throws', function () {
+        spyOn(window.console, 'error');
+        let changed;
+        window.OneTrust = {OnConsentChanged: function (callback) { changed = callback; }};
+        const result = jasmine.createSpy('result');
+        subscriptions.push(integration.create().onChange(function () { throw new Error('consumer failed'); }));
+        subscriptions.push(integration.create().onChange(result));
+        setState(false, false);
+        changed();
+        expect(result).toHaveBeenCalledOnceWith({functional: false, analytics: false, personalization: false});
+    });
+
+    it('handles a synchronous SDK callback during registration without recursive subscriptions', function () {
+        window.OneTrust = {OnConsentChanged: jasmine.createSpy('OnConsentChanged').and.callFake(function (callback) {
+            callback();
+        })};
+        const result = jasmine.createSpy('result');
+        subscriptions.push(integration.create().onChange(result));
+        expect(window.OneTrust.OnConsentChanged).toHaveBeenCalledTimes(1);
+        expect(result).toHaveBeenCalledOnceWith({functional: true, analytics: true, personalization: true});
+    });
+
+    it('makes observers inactive even if removal of a window event listener fails', function () {
+        spyOn(window.console, 'error');
+        let changed;
+        window.OneTrust = {OnConsentChanged: function (callback) { changed = callback; }};
+        const result = jasmine.createSpy('result');
+        const stop = integration.create().onChange(result);
+        subscriptions.push(stop);
+        const remove = window.removeEventListener;
+        const retained = [];
+        spyOn(window, 'removeEventListener').and.callFake(function (name, callback, options) {
+            if (name === 'OneTrustGroupsUpdated') {
+                retained.push({name: name, callback: callback});
+                throw new Error('event removal failed');
+            }
+            remove.call(window, name, callback, options);
+        });
+        try {
+            stop();
+            changed();
+            emit();
+            expect(result).not.toHaveBeenCalled();
+        } finally {
+            retained.forEach(function (entry) { remove.call(window, entry.name, entry.callback); });
+        }
+    });
+
 });
