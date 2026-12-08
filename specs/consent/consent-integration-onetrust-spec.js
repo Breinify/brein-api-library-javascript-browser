@@ -4,6 +4,7 @@ describe('OneTrust consent integration', function () {
     const consent = Breinify.UTL.consent;
     const integration = consent.integrations.onetrust;
     let original;
+    let originalApi;
     let subscriptions;
     let state;
     let api;
@@ -24,6 +25,8 @@ describe('OneTrust consent integration', function () {
 
     beforeEach(function () {
         original = window.OnetrustActiveGroups;
+        originalApi = window.OneTrust;
+        delete window.OneTrust;
         subscriptions = [];
         state = {};
 
@@ -36,6 +39,11 @@ describe('OneTrust consent integration', function () {
         consent.configure({timeoutInMs: 0});
         jasmine.clock().tick(1);
         jasmine.clock().uninstall();
+        if (typeof originalApi === 'undefined') {
+            delete window.OneTrust;
+        } else {
+            window.OneTrust = originalApi;
+        }
         if (typeof original === 'undefined') {
             delete window.OnetrustActiveGroups;
         } else {
@@ -194,6 +202,100 @@ describe('OneTrust consent integration', function () {
         emit();
         expect(result).toHaveBeenCalledTimes(1);
         expect(result.calls.mostRecent().args[0].granted).toBe(false);
+    });
+
+    it('applies SDK-only withdrawal immediately through the core and clears prohibited storage', function () {
+        let changed;
+        window.OneTrust = {OnConsentChanged: function (callback) { changed = callback; }};
+        consent.configure({provider: integration.create()});
+        const changes = jasmine.createSpy('changes');
+        subscriptions.push(consent.onChange(changes));
+        window.localStorage.setItem('x-breinify-bid', 'browser');
+        window.sessionStorage.setItem('x-breinify-uuid', 'session');
+        window.localStorage.setItem('breinify-split-test-data', '{}');
+
+        setState(true, false);
+        changed({detail: ['C0002', 'C0003']});
+        expect(changes).toHaveBeenCalledOnceWith({functional: true, analytics: false, personalization: false});
+        expect(window.localStorage.getItem('x-breinify-bid')).toBeNull();
+        expect(window.sessionStorage.getItem('x-breinify-uuid')).toBeNull();
+        expect(window.localStorage.getItem('breinify-split-test-data')).toBeNull();
+        emit();
+        window.dispatchEvent(new Event('OTConsentApplied'));
+        expect(changes).toHaveBeenCalledTimes(1);
+    });
+
+    it('connects a late SDK after timeout without a window event or replaying completed requests', function () {
+        delete window.OnetrustActiveGroups;
+        consent.configure({provider: integration.create(), timeoutInMs: 10});
+        const result = evaluate(consent.features.ACTIVITIES);
+        jasmine.clock().tick(10);
+        expect(result.calls.mostRecent().args[0].granted).toBe(false);
+        const changes = jasmine.createSpy('changes');
+        subscriptions.push(consent.onChange(changes));
+        let changed;
+        window.OneTrust = {OnConsentChanged: jasmine.createSpy('OnConsentChanged').and.callFake(function (callback) {
+            changed = callback;
+        })};
+        setState(true, true);
+        jasmine.clock().tick(240);
+        expect(window.OneTrust.OnConsentChanged).toHaveBeenCalledTimes(1);
+        expect(changes).toHaveBeenCalledOnceWith({functional: true, analytics: true, personalization: true});
+        expect(result).toHaveBeenCalledTimes(1);
+        setState(false, false);
+        changed();
+        expect(changes.calls.mostRecent().args[0]).toEqual({functional: false, analytics: false, personalization: false});
+    });
+
+    it('shares a single SDK registration across providers and subsequent subscriptions', function () {
+        let changed;
+        window.OneTrust = {OnConsentChanged: jasmine.createSpy('OnConsentChanged').and.callFake(function (callback) {
+            changed = callback;
+        })};
+        const first = jasmine.createSpy('first');
+        const second = jasmine.createSpy('second');
+        const stopFirst = integration.create().onChange(first);
+        const stopSecond = integration.create().onChange(second);
+        subscriptions.push(stopFirst, stopSecond);
+        changed();
+        expect(first).toHaveBeenCalledTimes(1);
+        expect(second).toHaveBeenCalledTimes(1);
+        stopFirst();
+        stopSecond();
+        changed();
+        expect(first).toHaveBeenCalledTimes(1);
+        expect(second).toHaveBeenCalledTimes(1);
+        subscriptions.push(integration.create().onChange(second));
+        changed();
+        expect(second).toHaveBeenCalledTimes(2);
+        expect(window.OneTrust.OnConsentChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('cancels SDK discovery when unsubscribed and resumes it when needed', function () {
+        const provider = integration.create();
+        const result = jasmine.createSpy('result');
+        const stop = provider.onChange(result);
+        subscriptions.push(stop);
+        stop();
+        window.OneTrust = {OnConsentChanged: jasmine.createSpy('OnConsentChanged')};
+        jasmine.clock().tick(1000);
+        expect(window.OneTrust.OnConsentChanged).not.toHaveBeenCalled();
+        subscriptions.push(provider.onChange(result));
+        expect(window.OneTrust.OnConsentChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('retries SDK registration failures without losing the existing window events', function () {
+        const result = jasmine.createSpy('result');
+        const error = spyOn(window.console, 'error');
+        window.OneTrust = {OnConsentChanged: jasmine.createSpy('OnConsentChanged').and.throwError('not ready')};
+        subscriptions.push(integration.create().onChange(result));
+        setState(false, false);
+        emit();
+        expect(result).toHaveBeenCalledOnceWith({functional: false, analytics: false, personalization: false});
+        expect(error).toHaveBeenCalled();
+        window.OneTrust.OnConsentChanged.and.stub();
+        jasmine.clock().tick(250);
+        expect(window.OneTrust.OnConsentChanged).toHaveBeenCalledTimes(3);
     });
 
 });

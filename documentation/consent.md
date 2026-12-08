@@ -380,11 +380,21 @@ See the [Osano JavaScript API](https://developers.osano.com/cmp/javascript-api/d
 The adapter reads the comma-separated `window.OnetrustActiveGroups` value on every evaluation and matches
 whole group IDs. Missing/non-string data remains unresolved; an empty string or only `C0001` grants no
 optional permissions. It subscribes to the window events `OneTrustGroupsUpdated` and `OTConsentApplied`
-before the SDK loads, then rereads the active groups. It does not replace `OptanonWrapper` or create a
-OneTrust stub. See the [OneTrust events guide](https://developer.onetrust.com/onetrust/docs/javascript-events-guide)
+before the SDK loads, then rereads the active groups. It also registers `OneTrust.OnConsentChanged` as
+soon as the SDK exposes it. While observers are active, a shared 250 ms retry timer detects late SDK
+availability, including after an operation has timed out. Discovery stops once registration succeeds or
+the last observer unsubscribes; it does not add a delay when consent is already available.
+
+The SDK callback is shared across provider instances and subscriptions. OneTrust documents no callback
+removal API, so the registration remains inert when there are no active observers and is reused on
+resubscription. All three notifications reread current active groups and use the same core permission
+update and storage-cleanup path; duplicate states are suppressed by the core. The adapter does not
+replace `OptanonWrapper` or create a OneTrust stub. See the
+[OneTrust callback API](https://developer.onetrust.com/onetrust/docs/javascript-api#onconsentchanged-callback),
+[OneTrust events guide](https://developer.onetrust.com/onetrust/docs/javascript-events-guide)
 and [active groups documentation](https://docs.onetrust.com/en/consent--preferences/cookie-consent/managing-cookie-scripts-cookie-blocking-and-technical-implementation/onetrustactivegroups---using-the-data-layer-object).
 
-Both adapters remove their observers when unsubscribed. Late CMP availability can update future
+Both adapters detach their active observers when unsubscribed. Late CMP availability can update future
 operations after a timeout; it does not replay an operation already completed with restricted permissions.
 Neither adapter requests consent, changes CMP choices, reads CMP cookies directly, nor stores consent itself.
 
